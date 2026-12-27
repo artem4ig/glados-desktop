@@ -1,0 +1,21 @@
+# Rust build output
+/target/
+
+# Node dependencies and build output
+/node_modules/
+/apps/desktop/node_modules/
+/apps/desktop/dist/
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+
+# Tauri generated files
+/apps/desktop/src-tauri/gen/
+
+# Editor and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

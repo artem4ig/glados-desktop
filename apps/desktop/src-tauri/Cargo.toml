@@ -1,0 +1,18 @@
+[package]
+name = "glados-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+glados-core = { path = "../../../crates/core" }
+glados-ai = { path = "../../../crates/ai" }
+glados-vision = { path = "../../../crates/vision" }
+glados-audio = { path = "../../../crates/audio" }
+glados-system = { path = "../../../crates/system" }
+glados-memory = { path = "../../../crates/memory" }
+glados-plugins = { path = "../../../crates/plugins" }

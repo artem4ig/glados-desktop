@@ -1,0 +1,23 @@
+{
+  "name": "@glados/desktop",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "svelte-check --tsconfig ./tsconfig.json && vite build",
+    "preview": "vite preview",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.13.0",
+    "svelte": "5.55.7"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^6.2.1",
+    "@tauri-apps/cli": "^2.13.1",
+    "svelte-check": "4.3.3",
+    "typescript": "~5.8.3",
+    "vite": "^7.1.7"
+  }
+}

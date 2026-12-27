@@ -1,0 +1,10 @@
+{
+  "name": "glados-desktop-workspace",
+  "private": true,
+  "workspaces": ["apps/desktop"],
+  "scripts": {
+    "dev": "npm run dev --workspace @glados/desktop",
+    "build": "npm run build --workspace @glados/desktop",
+    "tauri": "npm run tauri --workspace @glados/desktop --"
+  }
+}
