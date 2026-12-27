@@ -1,7 +1,28 @@
 <script lang="ts">
+  import { onMount } from 'svelte'
+  import {
+    getCompanionStatus,
+    setCompanionState,
+    type CompanionState,
+    type CompanionStatus,
+  } from './services/companion'
+
   let activeNav = $state('Огляд')
   let provider = $state('Ollama локально')
   let notice = $state('')
+  let companionStatus = $state<CompanionStatus | null>(null)
+  let statusError = $state('')
+  let statusLoading = $state(true)
+  let updatingState = $state<CompanionState | null>(null)
+
+  const developmentStates: CompanionState[] = ['idle', 'listening', 'thinking', 'speaking']
+  const stateLabels: Record<CompanionState, string> = {
+    idle: 'Очікує',
+    listening: 'Слухає',
+    thinking: 'Обмірковує',
+    speaking: 'Говорить',
+    error: 'Помилка',
+  }
 
   const navigation = [
     { label: 'Огляд', icon: '◫' },
@@ -17,6 +38,34 @@
     { name: 'Аудіо', detail: 'Мовлення · розпізнавання', icon: '◖', tone: 'orange' },
     { name: 'Система', detail: 'Windows · автоматизація', icon: '⌘', tone: 'green' },
   ]
+
+  onMount(() => {
+    void refreshCompanionStatus()
+  })
+
+  async function refreshCompanionStatus() {
+    statusLoading = true
+    statusError = ''
+    try {
+      companionStatus = await getCompanionStatus()
+    } catch (error) {
+      statusError = error instanceof Error ? error.message : String(error)
+    } finally {
+      statusLoading = false
+    }
+  }
+
+  async function changeCompanionState(state: CompanionState) {
+    updatingState = state
+    statusError = ''
+    try {
+      companionStatus = await setCompanionState(state)
+    } catch (error) {
+      statusError = error instanceof Error ? error.message : String(error)
+    } finally {
+      updatingState = null
+    }
+  }
 
   function startConversation() {
     notice = 'Чат готовий до підключення AI-провайдера.'
@@ -64,7 +113,7 @@
   <main id="overview" class="main-content">
     <header class="topbar">
       <div class="breadcrumbs"><span>Робочий простір</span><span class="crumb-divider">/</span><strong>{activeNav}</strong></div>
-      <div class="topbar-actions"><span class="system-status"><i></i> Система готова</span><button class="icon-button" aria-label="Сповіщення">♧<span></span></button></div>
+      <div class="topbar-actions"><span class="system-status"><i class={companionStatus ? 'connected' : 'disconnected'}></i> {companionStatus ? 'Компаньйон активний' : statusLoading ? 'Підключення…' : 'Немає з’єднання'}</span><button class="icon-button" aria-label="Сповіщення">♧<span></span></button></div>
     </header>
 
     <div class="page-content">
@@ -75,6 +124,28 @@
           <p class="welcome-subtitle">GLaDOS готова допомогти. З чого почнемо сьогодні?</p>
         </div>
         <button class="primary-button" onclick={startConversation}><span>＋</span> Нова розмова</button>
+      </section>
+
+      <section class="companion-status-panel" aria-label="Стан компаньйона">
+        <div class="companion-identity">
+          <div class="companion-avatar"><span class={companionStatus ? 'online' : ''}></span>G</div>
+          <div><h2>GLaDOS</h2><p>{companionStatus?.activePersonality.name ?? (statusLoading ? 'Завантаження особистості…' : 'Особистість недоступна')}</p></div>
+        </div>
+        <div class="companion-current-state">
+          <span class={`state-indicator ${companionStatus ? 'online' : ''} ${companionStatus?.state === 'error' ? 'error' : ''}`}></span>
+          <div><small>ПОТОЧНИЙ СТАН</small><strong>{companionStatus ? stateLabels[companionStatus.state] : statusLoading ? 'Підключення…' : 'Недоступний'}</strong></div>
+        </div>
+        <div class="state-test-controls" aria-label="Тестові стани розробки">
+          <span>DEV</span>
+          {#each developmentStates as state}
+            <button
+              class={companionStatus?.state === state ? 'chosen' : ''}
+              disabled={statusLoading || updatingState !== null || companionStatus?.state === state}
+              onclick={() => changeCompanionState(state)}
+            >{updatingState === state ? '…' : stateLabels[state]}</button>
+          {/each}
+        </div>
+        {#if statusError}<p class="companion-error" role="alert">{statusError}</p>{/if}
       </section>
 
       {#if notice}<div class="notice" role="status">{notice}<button aria-label="Закрити" onclick={() => (notice = '')}>×</button></div>{/if}

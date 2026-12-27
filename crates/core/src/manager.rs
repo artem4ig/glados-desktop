@@ -32,7 +32,10 @@ impl CoreEngine {
     }
 
     pub fn set_state(&self, requested: CompanionState) -> Result<CompanionStatus, CoreError> {
-        let mut status = self.status.write().map_err(|_| CoreError::StateUnavailable)?;
+        let mut status = self
+            .status
+            .write()
+            .map_err(|_| CoreError::StateUnavailable)?;
         if status.state == requested {
             return Ok(status.clone());
         }
@@ -56,7 +59,10 @@ impl CoreEngine {
             return Err(CoreError::InvalidPersonality);
         }
 
-        let mut status = self.status.write().map_err(|_| CoreError::StateUnavailable)?;
+        let mut status = self
+            .status
+            .write()
+            .map_err(|_| CoreError::StateUnavailable)?;
         if status.active_personality == personality {
             return Ok(status.clone());
         }
@@ -194,7 +200,9 @@ mod tests {
             system_prompt: "Prompt".to_owned(),
         };
         assert_eq!(
-            engine.set_personality(invalid).expect_err("empty id is invalid"),
+            engine
+                .set_personality(invalid)
+                .expect_err("empty id is invalid"),
             CoreError::InvalidPersonality
         );
     }
