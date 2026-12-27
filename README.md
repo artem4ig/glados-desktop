@@ -9,7 +9,7 @@
 - **Svelte 5 + TypeScript** — інтерфейс.
 - **Vite** — dev-сервер та frontend build.
 - **Tokio** — асинхронний runtime для Rust.
-- **Ollama API** — асинхронний `/api/chat` адаптер у crate `ai`; підключення UI через Tauri-команду ще потрібно реалізувати.
+- **Ollama API** — асинхронний `/api/chat` адаптер і сервіс історії розмов у crate `ai`, доступні через Tauri IPC.
 
 ## Передумови
 
@@ -29,6 +29,18 @@ Desktop-вікно Tauri: `npm run tauri -- dev`.
 
 Збірка інсталятора: `npm run tauri -- build`.
 
+### Ollama та модель
+
+Endpoint за замовчуванням — `http://localhost:11434`. Його можна перевизначити через `GLADOS_OLLAMA_ENDPOINT`. Модель не вибирається автоматично: задайте `GLADOS_OLLAMA_MODEL` назвою вже встановленої у вашому Ollama моделі. Наприклад, у PowerShell перед запуском:
+
+```powershell
+$env:GLADOS_OLLAMA_ENDPOINT = "http://localhost:11434"
+$env:GLADOS_OLLAMA_MODEL = "<назва-встановленої-моделі>"
+npm run tauri -- dev
+```
+
+Якщо модель не задана, не встановлена або Ollama недоступна, чат покаже пояснення замість зависання. Історія зберігається лише в пам’яті поточного сеансу. IPC-чату працює у Tauri-застосунку, не у звичайному browser preview.
+
 ## Структура
 
 - `apps/desktop/src` — Svelte UI; `components`, `routes`, `stores`, `services` для подальшої розробки.
@@ -38,4 +50,4 @@ Desktop-вікно Tauri: `npm run tauri -- dev`.
 - `crates/vision`, `audio`, `system`, `memory`, `plugins` — окремі доменні модулі.
 - `config`, `assets`, `docs`, `tests` — конфігурація, ресурси, документація та інтеграційні тести.
 
-Rust-модулі зараз є стартовими каркасами. Для запуску Tauri необхідно встановити Rust і залежності ОС, зазначені вище.
+Голос, vision, plugins і персистентна пам’ять поки не реалізовані. Для запуску Tauri необхідно встановити Rust і залежності ОС, зазначені вище.

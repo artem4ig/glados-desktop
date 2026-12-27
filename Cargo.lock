@@ -1064,6 +1064,7 @@ dependencies = [
  "reqwest 0.12.28",
  "serde",
  "serde_json",
+ "thiserror 2.0.24",
  "tokio",
 ]
 
@@ -1081,6 +1082,7 @@ dependencies = [
  "anyhow",
  "serde",
  "thiserror 2.0.24",
+ "tokio",
 ]
 
 [[package]]
@@ -1096,6 +1098,7 @@ dependencies = [
  "glados-vision",
  "tauri",
  "tauri-build",
+ "tokio",
 ]
 
 [[package]]

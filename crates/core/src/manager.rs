@@ -1,4 +1,5 @@
 use std::{
+    future::Future,
     sync::RwLock,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -46,6 +47,18 @@ impl CoreEngine {
         status.state = requested;
         status.last_activity_timestamp_ms = Some(now_unix_ms());
         Ok(status.clone())
+    }
+
+    /// Runs an asynchronous operation while the companion is Thinking and restores Idle
+    /// regardless of whether the operation succeeds or returns an error.
+    pub async fn while_thinking<T, E, F>(&self, operation: F) -> Result<Result<T, E>, CoreError>
+    where
+        F: Future<Output = Result<T, E>>,
+    {
+        self.set_state(CompanionState::Thinking)?;
+        let outcome = operation.await;
+        self.set_state(CompanionState::Idle)?;
+        Ok(outcome)
     }
 
     pub fn set_personality(
@@ -204,6 +217,38 @@ mod tests {
                 .set_personality(invalid)
                 .expect_err("empty id is invalid"),
             CoreError::InvalidPersonality
+        );
+    }
+
+    #[tokio::test]
+    async fn restores_idle_after_successful_operation() {
+        let engine = CoreEngine::default();
+
+        let outcome = engine
+            .while_thinking(async { Ok::<_, &'static str>("response") })
+            .await
+            .expect("state transitions should succeed");
+
+        assert_eq!(outcome, Ok("response"));
+        assert_eq!(
+            engine.status().expect("status should be available").state,
+            CompanionState::Idle
+        );
+    }
+
+    #[tokio::test]
+    async fn restores_idle_after_failed_operation() {
+        let engine = CoreEngine::default();
+
+        let outcome = engine
+            .while_thinking(async { Err::<(), _>("provider unavailable") })
+            .await
+            .expect("state restoration should succeed");
+
+        assert_eq!(outcome, Err("provider unavailable"));
+        assert_eq!(
+            engine.status().expect("status should be available").state,
+            CompanionState::Idle
         );
     }
 }
