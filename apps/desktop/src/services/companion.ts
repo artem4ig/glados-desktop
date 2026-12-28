@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
 
 export type CompanionState = 'idle' | 'listening' | 'thinking' | 'speaking' | 'error'
 
@@ -18,6 +19,42 @@ export interface CompanionStatus {
 export interface ConversationMessage {
   role: 'user' | 'assistant'
   content: string
+}
+
+export interface OllamaModel {
+  name: string
+  size: number
+  digest: string
+  modifiedAt: string
+  details: Record<string, unknown> | null
+}
+
+export interface OllamaModelStatus {
+  endpoint: string
+  activeModel: string
+  models: OllamaModel[]
+}
+
+export interface StreamChunkEvent {
+  requestId: string
+  content: string
+}
+
+export type AudioState = 'idle' | 'listening' | 'processing' | 'speaking' | 'error'
+
+export interface AudioSettings {
+  autoTts: boolean
+  volume: number
+}
+
+export interface AudioStatus {
+  state: AudioState
+  settings: AudioSettings
+  sttAvailable: boolean
+  ttsAvailable: boolean
+  sttMessage: string
+  ttsMessage: string
+  lastError: { code: string; message: string } | null
 }
 
 export class ConversationClientError extends Error {
@@ -53,9 +90,81 @@ export function clearConversation(): Promise<void> {
   return invoke<void>('clear_conversation')
 }
 
-export async function sendMessage(message: string): Promise<ConversationMessage> {
+export async function sendMessage(
+  message: string,
+  requestId: string,
+  onChunk: (content: string) => void,
+): Promise<ConversationMessage> {
+  const unlisten = await listen<StreamChunkEvent>('glados://chat-stream-chunk', (event) => {
+    if (event.payload.requestId === requestId) onChunk(event.payload.content)
+  })
   try {
-    return await invoke<ConversationMessage>('send_message', { message })
+    return await invoke<ConversationMessage>('send_message', { message, requestId })
+  } catch (error) {
+    throw decodeConversationError(error)
+  } finally {
+    unlisten()
+  }
+}
+
+export function stopGeneration(requestId: string): Promise<boolean> {
+  return invoke<boolean>('stop_generation', { requestId })
+}
+
+export function getOllamaModels(): Promise<OllamaModelStatus> {
+  return invoke<OllamaModelStatus>('get_ollama_models')
+}
+
+export async function setActiveModel(model: string): Promise<OllamaModelStatus> {
+  try {
+    return await invoke<OllamaModelStatus>('set_active_model', { model })
+  } catch (error) {
+    throw decodeConversationError(error)
+  }
+}
+
+export function getAudioStatus(): Promise<AudioStatus> {
+  return invoke<AudioStatus>('get_audio_status')
+}
+
+export async function setAudioSettings(settings: AudioSettings): Promise<AudioStatus> {
+  try {
+    return await invoke<AudioStatus>('set_audio_settings', {
+      autoTts: settings.autoTts,
+      volume: settings.volume,
+    })
+  } catch (error) {
+    throw decodeConversationError(error)
+  }
+}
+
+export async function startVoiceRecording(): Promise<AudioStatus> {
+  try {
+    return await invoke<AudioStatus>('start_voice_recording')
+  } catch (error) {
+    throw decodeConversationError(error)
+  }
+}
+
+export async function finishVoiceRecording(): Promise<string> {
+  try {
+    return await invoke<string>('finish_voice_recording')
+  } catch (error) {
+    throw decodeConversationError(error)
+  }
+}
+
+export async function cancelVoiceInput(): Promise<AudioStatus> {
+  try {
+    return await invoke<AudioStatus>('cancel_voice_input')
+  } catch (error) {
+    throw decodeConversationError(error)
+  }
+}
+
+export async function stopSpeaking(): Promise<AudioStatus> {
+  try {
+    return await invoke<AudioStatus>('stop_speaking')
   } catch (error) {
     throw decodeConversationError(error)
   }

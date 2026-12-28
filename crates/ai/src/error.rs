@@ -7,6 +7,7 @@ pub enum ProviderErrorKind {
     EndpointUnavailable,
     ModelUnavailable,
     RequestFailed,
+    Cancelled,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Error)]
@@ -36,6 +37,7 @@ pub enum ConversationErrorCode {
     ProviderError,
     HistoryUnavailable,
     CompanionStateError,
+    Cancelled,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Error)]

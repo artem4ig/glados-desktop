@@ -61,6 +61,18 @@ impl CoreEngine {
         Ok(outcome)
     }
 
+    /// Marks local speech playback as Speaking and restores Idle after it ends.
+    pub async fn while_speaking<T, E, F>(&self, operation: F) -> Result<Result<T, E>, CoreError>
+    where
+        F: Future<Output = Result<T, E>>,
+    {
+        self.set_state(CompanionState::Thinking)?;
+        self.set_state(CompanionState::Speaking)?;
+        let outcome = operation.await;
+        self.set_state(CompanionState::Idle)?;
+        Ok(outcome)
+    }
+
     pub fn set_personality(
         &self,
         personality: PersonalityProfile,

@@ -5,4 +5,9 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-anyhow.workspace = true
+cpal.workspace = true
+hound.workspace = true
+rodio.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tokio.workspace = true

@@ -33,12 +33,7 @@ pub struct PersonalityProfile {
 
 impl PersonalityProfile {
     pub fn glados() -> Self {
-        Self {
-            id: "glados".to_owned(),
-            name: "GLaDOS".to_owned(),
-            description: "Ваш персональний desktop AI-компаньйон.".to_owned(),
-            system_prompt: "You are GLaDOS, a helpful and concise desktop AI companion.".to_owned(),
-        }
+        crate::personality::glados_profile()
     }
 }
 

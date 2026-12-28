@@ -2,9 +2,20 @@
   import { onMount, tick } from 'svelte'
   import {
     clearConversation,
+    cancelVoiceInput,
+    finishVoiceRecording,
     getCompanionStatus,
     getConversationHistory,
+    getOllamaModels,
+    getAudioStatus,
     sendMessage,
+    setAudioSettings,
+    setActiveModel,
+    startVoiceRecording,
+    stopSpeaking,
+    stopGeneration,
+    type OllamaModelStatus,
+    type AudioStatus,
     type CompanionState,
     type CompanionStatus,
     type ConversationMessage,
@@ -13,11 +24,21 @@
 
   let companionStatus = $state<CompanionStatus | null>(null)
   let messages = $state<ConversationMessage[]>([])
+  let streamingResponse = $state('')
   let draft = $state('')
   let errorMessage = $state('')
   let isInitializing = $state(true)
   let isSending = $state(false)
   let isClearing = $state(false)
+  let isLoadingModels = $state(true)
+  let isSwitchingModel = $state(false)
+  let modelStatus = $state<OllamaModelStatus | null>(null)
+  let selectedModel = $state('')
+  let activeRequestId = $state<string | null>(null)
+  let audioStatus = $state<AudioStatus | null>(null)
+  let isVoiceRecording = $state(false)
+  let isVoiceProcessing = $state(false)
+  let voicePoll: number | null = null
   let messageList: HTMLDivElement
 
   const stateLabels: Record<CompanionState, string> = {
@@ -36,12 +57,15 @@
     isInitializing = true
     errorMessage = ''
     try {
-      const [status, history] = await Promise.all([
+      const [status, history, audio] = await Promise.all([
         getCompanionStatus(),
         getConversationHistory(),
+        getAudioStatus(),
       ])
       companionStatus = status
       messages = history
+      audioStatus = audio
+      await refreshModels()
     } catch (error) {
       errorMessage = errorText(error)
     } finally {
@@ -49,11 +73,119 @@
     }
   }
 
+  async function refreshModels() {
+    isLoadingModels = true
+    try {
+      modelStatus = await getOllamaModels()
+      selectedModel = modelStatus.activeModel
+    } catch (error) {
+      errorMessage = errorText(error)
+    } finally {
+      isLoadingModels = false
+    }
+  }
+
+  async function selectModel(model: string) {
+    if (!model || isSending || isSwitchingModel) return
+    const previousModel = selectedModel
+    selectedModel = model
+    isSwitchingModel = true
+    errorMessage = ''
+    try {
+      modelStatus = await setActiveModel(model)
+      selectedModel = modelStatus.activeModel
+    } catch (error) {
+      selectedModel = previousModel
+      errorMessage = errorText(error)
+    } finally {
+      isSwitchingModel = false
+    }
+  }
+
   async function refreshStatus() {
     try {
-      companionStatus = await getCompanionStatus()
+      const [status, audio] = await Promise.all([getCompanionStatus(), getAudioStatus()])
+      companionStatus = status
+      audioStatus = audio
     } catch {
       // Keep the last known state while an in-flight request is being polled.
+    }
+  }
+
+  async function beginVoiceRecording() {
+    if (isVoiceRecording || isVoiceProcessing || isSending || isInitializing) return
+    errorMessage = ''
+    isVoiceRecording = true
+    try {
+      audioStatus = await startVoiceRecording()
+      voicePoll = window.setInterval(() => void refreshStatus(), 300)
+    } catch (error) {
+      isVoiceRecording = false
+      errorMessage = errorText(error)
+      await refreshStatus()
+    }
+  }
+
+  async function finishVoiceTurn() {
+    if (!isVoiceRecording || isVoiceProcessing) return
+    isVoiceRecording = false
+    isVoiceProcessing = true
+    errorMessage = ''
+    try {
+      const transcript = await finishVoiceRecording()
+      await refreshStatus()
+      isVoiceProcessing = false
+      if (transcript.trim()) {
+        draft = transcript
+        await sendCurrentMessage()
+      }
+    } catch (error) {
+      errorMessage = errorText(error)
+    } finally {
+      isVoiceProcessing = false
+      if (voicePoll !== null) window.clearInterval(voicePoll)
+      voicePoll = null
+      await refreshStatus()
+    }
+  }
+
+  async function cancelVoiceTurn() {
+    if (!isVoiceRecording && !isVoiceProcessing) return
+    errorMessage = ''
+    try {
+      audioStatus = await cancelVoiceInput()
+      isVoiceRecording = false
+      isVoiceProcessing = false
+    } catch (error) {
+      errorMessage = errorText(error)
+    } finally {
+      if (voicePoll !== null) window.clearInterval(voicePoll)
+      voicePoll = null
+      await refreshStatus()
+    }
+  }
+
+  async function updateAudioPreferences(autoTts: boolean, volume: number) {
+    try {
+      audioStatus = await setAudioSettings({ autoTts, volume })
+    } catch (error) {
+      errorMessage = errorText(error)
+    }
+  }
+
+  async function stopSpeech() {
+    try {
+      audioStatus = await stopSpeaking()
+    } catch (error) {
+      errorMessage = errorText(error)
+    }
+  }
+
+  function handleMicClick(event: MouseEvent) {
+    // Pointer press/release handles mouse/touch hold-to-talk; detail=0 is keyboard activation.
+    if (event.detail === 0) {
+      if (isVoiceRecording) void finishVoiceTurn()
+      else void beginVoiceRecording()
     }
   }
 
@@ -61,7 +193,10 @@
     const content = draft.trim()
     if (!content || isSending || isInitializing) return
 
+    const requestId = crypto.randomUUID()
+    activeRequestId = requestId
     draft = ''
+    streamingResponse = ''
     errorMessage = ''
     messages = [...messages, { role: 'user', content }]
     isSending = true
@@ -69,7 +204,10 @@
     await scrollToLatest()
 
     try {
-      const response = await sendMessage(content)
+      const response = await sendMessage(content, requestId, (chunk) => {
+        streamingResponse += chunk
+        void scrollToLatest()
+      })
       messages = [...messages, response]
     } catch (error) {
       errorMessage = errorText(error)
@@ -82,8 +220,24 @@
     } finally {
       window.clearInterval(statusPoll)
       isSending = false
+      streamingResponse = ''
+      activeRequestId = null
       await refreshStatus()
+      try {
+        messages = await getConversationHistory()
+      } catch {
+        // Keep the visible transcript if history could not be reloaded.
+      }
       await scrollToLatest()
+    }
+  }
+
+  async function stopCurrentGeneration() {
+    if (!activeRequestId) return
+    try {
+      await stopGeneration(activeRequestId)
+    } catch (error) {
+      errorMessage = errorText(error)
     }
   }
 
@@ -153,12 +307,29 @@
 
   <main id="conversation" class="chat-main">
     <header class="chat-topbar">
-      <div class="chat-heading"><span class="heading-icon">◌</span><div><strong>Розмова</strong><small>Особистий простір</small></div></div>
+      <div class="chat-heading"><span class="heading-icon">◌</span><div><strong>Розмова</strong><small>{companionStatus ? `${companionStatus.activePersonality.name} · Особистий простір` : 'Особистий простір'}</small></div></div>
       <div class="chat-top-actions">
+        <label class="model-picker-label" for="model-picker">МОДЕЛЬ</label>
+        <select
+          id="model-picker"
+          class="model-picker"
+          value={selectedModel}
+          disabled={isLoadingModels || isSwitchingModel || isSending || isVoiceRecording || isVoiceProcessing || !modelStatus?.models.length}
+          onchange={(event) => void selectModel(event.currentTarget.value)}
+        >
+          {#if selectedModel && !modelStatus?.models.some((model) => model.name === selectedModel)}
+            <option value={selectedModel}>{selectedModel} · недоступна</option>
+          {/if}
+          {#each modelStatus?.models ?? [] as model}
+            <option value={model.name}>{model.name}</option>
+          {/each}
+          {#if !modelStatus?.models.length}<option value="">{isLoadingModels ? 'Завантаження моделей…' : 'Моделі не знайдені'}</option>{/if}
+        </select>
+        {#if isSwitchingModel}<span class="model-loading">Оновлення…</span>{/if}
         <span class={`chat-state-pill ${companionStatus?.state ?? 'offline'}`}>
           <i></i>{companionStatus ? stateLabels[companionStatus.state] : isInitializing ? 'Підключення…' : 'Немає з’єднання'}
         </span>
-        <button class="clear-button" disabled={isSending || isClearing || messages.length === 0} onclick={clearHistory}>
+        <button class="clear-button" disabled={isSending || isVoiceRecording || isVoiceProcessing || isClearing || messages.length === 0} onclick={clearHistory}>
           {isClearing ? 'Очищення…' : 'Очистити розмову'}
         </button>
       </div>
@@ -193,7 +364,7 @@
         {#if isSending}
           <article class="message-row assistant">
             <div class="message-avatar">G</div>
-            <div class="message-body"><div class="message-author">GLaDOS</div><div class="thinking-bubble" role="status"><span></span><span></span><span></span><em>Обмірковую відповідь…</em></div></div>
+            <div class="message-body"><div class="message-author">GLaDOS</div>{#if streamingResponse}<div class="message-bubble streaming-bubble">{streamingResponse}<span class="stream-cursor"></span></div>{:else}<div class="thinking-bubble" role="status"><span></span><span></span><span></span><em>Обмірковую відповідь…</em></div>{/if}</div>
           </article>
         {/if}
       </div>
@@ -212,12 +383,73 @@
         ></textarea>
         <div class="composer-footer">
           <span>Enter — надіслати <b>·</b> Shift + Enter — новий рядок</span>
-          <button class="send-button" type="submit" disabled={isSending || isInitializing || !draft.trim()} aria-label="Надіслати повідомлення">
+          {#if isSending && audioStatus?.state === 'speaking'}
+            <button class="stop-button" type="button" onclick={stopSpeech} aria-label="Зупинити мовлення"><span></span> Зупинити мовлення</button>
+          {:else if isSending}
+            <button class="stop-button" type="button" onclick={stopCurrentGeneration} aria-label="Зупинити генерацію"><span></span> Зупинити</button>
+          {:else}
+          <button class="send-button" type="submit" disabled={isInitializing || !draft.trim()} aria-label="Надіслати повідомлення">
             {#if isSending}<span class="send-spinner"></span>{:else}<span>↑</span>{/if}
           </button>
+          {/if}
         </div>
       </form>
-      <p class="chat-disclaimer">Відповіді надходять від налаштованого Ollama-сервісу та вибраної моделі.</p>
+      <div class="voice-controls" aria-label="Голосові налаштування">
+        <div class="voice-actions">
+          <button
+            class={`microphone-button ${isVoiceRecording ? 'recording' : ''} ${isVoiceProcessing ? 'processing' : ''}`}
+            type="button"
+            disabled={!audioStatus?.sttAvailable || isVoiceProcessing || isSending || isInitializing}
+            onpointerdown={(event) => { if (event.button === 0) void beginVoiceRecording() }}
+            onpointerup={() => void finishVoiceTurn()}
+            onpointerleave={() => { if (isVoiceRecording) void finishVoiceTurn() }}
+            onpointercancel={cancelVoiceTurn}
+            onclick={handleMicClick}
+            aria-label="Натисніть і утримуйте для запису голосу"
+          ><span>{isVoiceProcessing ? '◌' : '🎙'}</span> {isVoiceProcessing ? 'Обробка…' : isVoiceRecording ? 'Слухаю — відпустіть для завершення' : 'Утримуйте для голосу'}</button>
+          {#if isVoiceRecording}
+            <button class="voice-stop-button" type="button" onclick={finishVoiceTurn} aria-label="Завершити запис"><span></span> Завершити</button>
+            <button class="voice-cancel-button" type="button" onclick={cancelVoiceTurn} aria-label="Скасувати запис">Скасувати</button>
+          {/if}
+          {#if isSending && audioStatus?.state === 'speaking'}
+            <span class="audio-mode speaking"><i></i> GLaDOS говорить</span>
+            <button class="voice-cancel-button" type="button" onclick={stopSpeech}>Зупинити мовлення</button>
+          {:else if isVoiceRecording}
+            <span class="audio-mode listening"><i></i> Слухаю</span>
+          {:else if isVoiceProcessing}
+            <span class="audio-mode processing"><i></i> Розпізнаю мовлення</span>
+          {/if}
+        </div>
+        <label class="auto-tts-control">
+          <input
+            type="checkbox"
+            checked={audioStatus?.settings.autoTts ?? false}
+            disabled={!audioStatus?.ttsAvailable || isSending}
+            onchange={(event) => void updateAudioPreferences(event.currentTarget.checked, audioStatus?.settings.volume ?? 0.8)}
+          />
+          <span>Автоозвучення</span>
+        </label>
+        <label class="volume-control" for="voice-volume">
+          <span>Гучність</span>
+          <input
+            id="voice-volume"
+            type="range"
+            min="0"
+            max="1"
+            step="0.05"
+            value={audioStatus?.settings.volume ?? 0.8}
+            disabled={!audioStatus?.ttsAvailable}
+            oninput={(event) => void updateAudioPreferences(audioStatus?.settings.autoTts ?? false, Number(event.currentTarget.value))}
+          />
+          <span>{Math.round((audioStatus?.settings.volume ?? 0.8) * 100)}%</span>
+        </label>
+      </div>
+      {#if audioStatus && (!audioStatus.sttAvailable || !audioStatus.ttsAvailable)}
+        {#if !audioStatus.sttAvailable}<p class="audio-engine-hint">STT: {audioStatus.sttMessage}</p>{/if}
+        {#if !audioStatus.ttsAvailable}<p class="audio-engine-hint">TTS: {audioStatus.ttsMessage}</p>{/if}
+      {/if}
+      {#if audioStatus?.lastError}<p class="audio-error" role="alert">{audioStatus.lastError.message}</p>{/if}
+      <p class="chat-disclaimer">{modelStatus?.activeModel ? `Активна модель: ${modelStatus.activeModel}` : 'Оберіть встановлену Ollama-модель для початку розмови.'}</p>
     </section>
   </main>
 </div>
