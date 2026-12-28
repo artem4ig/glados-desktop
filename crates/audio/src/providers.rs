@@ -30,6 +30,30 @@ pub trait TextToSpeech: Send + Sync {
         text: &'a str,
         cancel: watch::Receiver<bool>,
     ) -> AudioFuture<'a, std::path::PathBuf>;
+    fn synthesize_with_settings<'a>(
+        &'a self,
+        text: &'a str,
+        _settings: AudioSettings,
+        cancel: watch::Receiver<bool>,
+    ) -> AudioFuture<'a, std::path::PathBuf> {
+        self.synthesize(text, cancel)
+    }
+    fn kokoro_available(&self) -> bool {
+        false
+    }
+    fn teratts_available(&self) -> bool {
+        false
+    }
+    fn piper_available(&self) -> bool {
+        self.is_available()
+    }
+    fn active_backend_label(&self, _settings: AudioSettings) -> String {
+        if self.is_available() {
+            "piper".to_owned()
+        } else {
+            "unavailable".to_owned()
+        }
+    }
 }
 
 pub trait AudioOutput: Send + Sync {

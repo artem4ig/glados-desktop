@@ -42,9 +42,17 @@ export interface StreamChunkEvent {
 
 export type AudioState = 'idle' | 'listening' | 'processing' | 'speaking' | 'error'
 
+export type TtsBackend = 'auto' | 'kokoro' | 'tera_tts' | 'piper'
+
 export interface AudioSettings {
   autoTts: boolean
   volume: number
+  ttsBackend?: TtsBackend
+  speakingRate?: number
+  pauseMs?: number
+  expressiveness?: number
+  stability?: number
+  subtleSynth?: number
 }
 
 export interface AudioStatus {
@@ -52,6 +60,10 @@ export interface AudioStatus {
   settings: AudioSettings
   sttAvailable: boolean
   ttsAvailable: boolean
+  kokoroAvailable: boolean
+  terattsAvailable: boolean
+  piperAvailable: boolean
+  activeTtsBackend: string
   sttMessage: string
   ttsMessage: string
   lastError: { code: string; message: string } | null
@@ -132,6 +144,12 @@ export async function setAudioSettings(settings: AudioSettings): Promise<AudioSt
     return await invoke<AudioStatus>('set_audio_settings', {
       autoTts: settings.autoTts,
       volume: settings.volume,
+      ttsBackend: settings.ttsBackend,
+      speakingRate: settings.speakingRate,
+      pauseMs: settings.pauseMs,
+      expressiveness: settings.expressiveness,
+      stability: settings.stability,
+      subtleSynth: settings.subtleSynth,
     })
   } catch (error) {
     throw decodeConversationError(error)

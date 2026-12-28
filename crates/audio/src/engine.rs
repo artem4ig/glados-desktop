@@ -335,6 +335,76 @@ mod tests {
         assert!(status.settings.auto_tts);
         assert_eq!(status.settings.volume, 0.6);
     }
+
+    #[tokio::test]
+    async fn voice_character_parameters_are_validated_and_preserved() {
+        let engine = engine(
+            mock_mic(),
+            mock_recognizer(),
+            mock_tts(),
+            mock_output(false),
+        );
+        let mut settings = AudioSettings {
+            auto_tts: true,
+            volume: 0.75,
+            tts_backend: TtsBackend::Kokoro,
+            speaking_rate: 0.82,
+            pause_ms: 620,
+            expressiveness: 0.65,
+            stability: 0.7,
+            subtle_synth: 0.2,
+        };
+        let status = engine
+            .apply_settings(settings)
+            .await
+            .expect("valid voice settings accepted");
+        assert_eq!(status.settings, settings);
+
+        // set_settings preserves existing voice character settings when updating auto_tts/volume.
+        let status2 = engine
+            .set_settings(false, 0.5)
+            .await
+            .expect("volume update accepted");
+        assert_eq!(status2.settings.tts_backend, TtsBackend::Kokoro);
+        assert_eq!(status2.settings.speaking_rate, 0.82);
+        assert_eq!(status2.settings.pause_ms, 620);
+
+        settings.speaking_rate = 2.0;
+        assert!(engine.apply_settings(settings).await.is_err());
+        settings.speaking_rate = 0.86;
+        settings.pause_ms = 5000;
+        assert!(engine.apply_settings(settings).await.is_err());
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TtsBackend {
+    #[default]
+    Auto,
+    Kokoro,
+    TeraTts,
+    Piper,
+}
+
+fn default_speaking_rate() -> f32 {
+    0.86
+}
+
+fn default_pause_ms() -> u32 {
+    480
+}
+
+fn default_expressiveness() -> f32 {
+    0.55
+}
+
+fn default_stability() -> f32 {
+    0.75
+}
+
+fn default_subtle_synth() -> f32 {
+    0.18
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -342,6 +412,18 @@ mod tests {
 pub struct AudioSettings {
     pub auto_tts: bool,
     pub volume: f32,
+    #[serde(default)]
+    pub tts_backend: TtsBackend,
+    #[serde(default = "default_speaking_rate")]
+    pub speaking_rate: f32,
+    #[serde(default = "default_pause_ms")]
+    pub pause_ms: u32,
+    #[serde(default = "default_expressiveness")]
+    pub expressiveness: f32,
+    #[serde(default = "default_stability")]
+    pub stability: f32,
+    #[serde(default = "default_subtle_synth")]
+    pub subtle_synth: f32,
 }
 
 impl Default for AudioSettings {
@@ -349,6 +431,12 @@ impl Default for AudioSettings {
         Self {
             auto_tts: false,
             volume: 0.8,
+            tts_backend: TtsBackend::Auto,
+            speaking_rate: default_speaking_rate(),
+            pause_ms: default_pause_ms(),
+            expressiveness: default_expressiveness(),
+            stability: default_stability(),
+            subtle_synth: default_subtle_synth(),
         }
     }
 }
@@ -360,6 +448,10 @@ pub struct AudioStatus {
     pub settings: AudioSettings,
     pub stt_available: bool,
     pub tts_available: bool,
+    pub kokoro_available: bool,
+    pub teratts_available: bool,
+    pub piper_available: bool,
+    pub active_tts_backend: String,
     pub stt_message: String,
     pub tts_message: String,
     pub last_error: Option<AudioError>,
@@ -396,11 +488,16 @@ impl AudioEngine {
     }
 
     pub async fn status(&self) -> AudioStatus {
+        let settings = *self.settings.lock().await;
         AudioStatus {
             state: *self.state.lock().await,
-            settings: *self.settings.lock().await,
+            settings,
             stt_available: self.recognizer.is_available(),
             tts_available: self.synthesizer.is_available(),
+            kokoro_available: self.synthesizer.kokoro_available(),
+            teratts_available: self.synthesizer.teratts_available(),
+            piper_available: self.synthesizer.piper_available(),
+            active_tts_backend: self.synthesizer.active_backend_label(settings),
             stt_message: self.recognizer.availability_message(),
             tts_message: self.synthesizer.availability_message(),
             last_error: self.last_error.lock().await.clone(),
@@ -412,13 +509,50 @@ impl AudioEngine {
         auto_tts: bool,
         volume: f32,
     ) -> Result<AudioStatus, AudioError> {
-        if !volume.is_finite() || !(0.0..=1.0).contains(&volume) {
+        let mut settings = *self.settings.lock().await;
+        settings.auto_tts = auto_tts;
+        settings.volume = volume;
+        self.apply_settings(settings).await
+    }
+
+    pub async fn apply_settings(&self, settings: AudioSettings) -> Result<AudioStatus, AudioError> {
+        if !settings.volume.is_finite() || !(0.0..=1.0).contains(&settings.volume) {
             return Err(AudioError::new(
                 AudioErrorCode::InvalidAudioSettings,
                 "Гучність має бути числом від 0 до 1.",
             ));
         }
-        *self.settings.lock().await = AudioSettings { auto_tts, volume };
+        if !settings.speaking_rate.is_finite() || !(0.65..=1.25).contains(&settings.speaking_rate) {
+            return Err(AudioError::new(
+                AudioErrorCode::InvalidAudioSettings,
+                "Темп мовлення має бути в межах від 0.65 до 1.25.",
+            ));
+        }
+        if settings.pause_ms > 1500 {
+            return Err(AudioError::new(
+                AudioErrorCode::InvalidAudioSettings,
+                "Пауза між реченнями має бути від 0 до 1500 мс.",
+            ));
+        }
+        if !settings.expressiveness.is_finite() || !(0.0..=1.0).contains(&settings.expressiveness) {
+            return Err(AudioError::new(
+                AudioErrorCode::InvalidAudioSettings,
+                "Виразність має бути в межах від 0 до 1.",
+            ));
+        }
+        if !settings.stability.is_finite() || !(0.0..=1.0).contains(&settings.stability) {
+            return Err(AudioError::new(
+                AudioErrorCode::InvalidAudioSettings,
+                "Стабільність має бути в межах від 0 до 1.",
+            ));
+        }
+        if !settings.subtle_synth.is_finite() || !(0.0..=1.0).contains(&settings.subtle_synth) {
+            return Err(AudioError::new(
+                AudioErrorCode::InvalidAudioSettings,
+                "Рівень синтетичного тембру має бути в межах від 0 до 1.",
+            ));
+        }
+        *self.settings.lock().await = settings;
         Ok(self.status().await)
     }
 
@@ -511,13 +645,13 @@ impl AudioEngine {
         *self.last_error.lock().await = None;
         let (cancel_sender, cancel_receiver) = watch::channel(false);
         *self.active_operation.lock().await = Some(cancel_sender);
+        let settings = *self.settings.lock().await;
         let result = self
             .synthesizer
-            .synthesize(text, cancel_receiver.clone())
+            .synthesize_with_settings(text, settings, cancel_receiver.clone())
             .await;
         let result = match result {
             Ok(wav_path) => {
-                let settings = *self.settings.lock().await;
                 let playback = self.output.play(&wav_path, settings, cancel_receiver).await;
                 let _ = std::fs::remove_file(&wav_path);
                 playback

@@ -182,12 +182,40 @@ pub async fn get_audio_status(state: State<'_, DesktopState>) -> Result<AudioSta
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn set_audio_settings(
     state: State<'_, DesktopState>,
     auto_tts: bool,
     volume: f32,
+    tts_backend: Option<glados_audio::TtsBackend>,
+    speaking_rate: Option<f32>,
+    pause_ms: Option<u32>,
+    expressiveness: Option<f32>,
+    stability: Option<f32>,
+    subtle_synth: Option<f32>,
 ) -> Result<AudioStatus, AudioError> {
-    state.audio.set_settings(auto_tts, volume).await
+    let mut settings = state.audio.status().await.settings;
+    settings.auto_tts = auto_tts;
+    settings.volume = volume;
+    if let Some(backend) = tts_backend {
+        settings.tts_backend = backend;
+    }
+    if let Some(rate) = speaking_rate {
+        settings.speaking_rate = rate;
+    }
+    if let Some(pause) = pause_ms {
+        settings.pause_ms = pause;
+    }
+    if let Some(expr) = expressiveness {
+        settings.expressiveness = expr;
+    }
+    if let Some(stab) = stability {
+        settings.stability = stab;
+    }
+    if let Some(synth) = subtle_synth {
+        settings.subtle_synth = synth;
+    }
+    state.audio.apply_settings(settings).await
 }
 
 #[tauri::command]

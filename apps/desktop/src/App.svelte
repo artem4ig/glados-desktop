@@ -15,10 +15,12 @@
     stopSpeaking,
     stopGeneration,
     type OllamaModelStatus,
+    type AudioSettings,
     type AudioStatus,
     type CompanionState,
     type CompanionStatus,
     type ConversationMessage,
+    type TtsBackend,
   } from './services/companion'
   import './chat.css'
 
@@ -165,9 +167,19 @@
     }
   }
 
-  async function updateAudioPreferences(autoTts: boolean, volume: number) {
+  async function updateAudioPreferences(patch: Partial<AudioSettings>) {
+    const current = audioStatus?.settings
     try {
-      audioStatus = await setAudioSettings({ autoTts, volume })
+      audioStatus = await setAudioSettings({
+        autoTts: patch.autoTts ?? current?.autoTts ?? false,
+        volume: patch.volume ?? current?.volume ?? 0.8,
+        ttsBackend: patch.ttsBackend ?? current?.ttsBackend ?? 'auto',
+        speakingRate: patch.speakingRate ?? current?.speakingRate ?? 0.86,
+        pauseMs: patch.pauseMs ?? current?.pauseMs ?? 480,
+        expressiveness: patch.expressiveness ?? current?.expressiveness ?? 0.55,
+        stability: patch.stability ?? current?.stability ?? 0.75,
+        subtleSynth: patch.subtleSynth ?? current?.subtleSynth ?? 0.18,
+      })
     } catch (error) {
       errorMessage = errorText(error)
     }
@@ -425,9 +437,38 @@
             type="checkbox"
             checked={audioStatus?.settings.autoTts ?? false}
             disabled={!audioStatus?.ttsAvailable || isSending}
-            onchange={(event) => void updateAudioPreferences(event.currentTarget.checked, audioStatus?.settings.volume ?? 0.8)}
+            onchange={(event) => void updateAudioPreferences({ autoTts: event.currentTarget.checked })}
           />
           <span>Автоозвучення</span>
+        </label>
+        <label class="volume-control" for="voice-backend">
+          <span>Голос</span>
+          <select
+            id="voice-backend"
+            class="model-picker"
+            value={audioStatus?.settings.ttsBackend ?? 'auto'}
+            disabled={!audioStatus?.ttsAvailable || isSending}
+            onchange={(event) => void updateAudioPreferences({ ttsBackend: event.currentTarget.value as TtsBackend })}
+          >
+            <option value="auto">Auto (Kokoro + Piper UK)</option>
+            <option value="kokoro" disabled={!audioStatus?.kokoroAvailable}>Kokoro (EN)</option>
+            <option value="tera_tts" disabled={!audioStatus?.terattsAvailable}>GLaDOS RU (TeraTTS)</option>
+            <option value="piper" disabled={!audioStatus?.piperAvailable}>Piper (fallback)</option>
+          </select>
+        </label>
+        <label class="volume-control" for="voice-rate">
+          <span>Темп</span>
+          <input
+            id="voice-rate"
+            type="range"
+            min="0.65"
+            max="1.25"
+            step="0.02"
+            value={audioStatus?.settings.speakingRate ?? 0.86}
+            disabled={!audioStatus?.ttsAvailable}
+            oninput={(event) => void updateAudioPreferences({ speakingRate: Number(event.currentTarget.value) })}
+          />
+          <span>{(audioStatus?.settings.speakingRate ?? 0.86).toFixed(2)}×</span>
         </label>
         <label class="volume-control" for="voice-volume">
           <span>Гучність</span>
@@ -439,7 +480,7 @@
             step="0.05"
             value={audioStatus?.settings.volume ?? 0.8}
             disabled={!audioStatus?.ttsAvailable}
-            oninput={(event) => void updateAudioPreferences(audioStatus?.settings.autoTts ?? false, Number(event.currentTarget.value))}
+            oninput={(event) => void updateAudioPreferences({ volume: Number(event.currentTarget.value) })}
           />
           <span>{Math.round((audioStatus?.settings.volume ?? 0.8) * 100)}%</span>
         </label>
