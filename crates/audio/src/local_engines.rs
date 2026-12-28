@@ -360,17 +360,44 @@ pub struct TeraTtsCli {
 
 impl TeraTtsCli {
     pub fn from_environment() -> Self {
+        let local_voice_root = std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .map(|path| path.join("glados-voice"));
         Self {
-            python: env_path("GLADOS_TERATTS_PYTHON"),
-            script: env_path("GLADOS_TERATTS_SCRIPT"),
-            model_dir: env_path("GLADOS_TERATTS_MODEL_DIR"),
-            accent_dir: env_path("GLADOS_TERATTS_ACCENT_DIR"),
+            python: env_path_or("GLADOS_TERATTS_PYTHON", || {
+                local_voice_root
+                    .as_ref()
+                    .map(|root| root.join("teratts-venv").join("Scripts").join("python.exe"))
+            }),
+            script: env_path_or("GLADOS_TERATTS_SCRIPT", || {
+                local_voice_root
+                    .as_ref()
+                    .map(|root| root.join("scripts").join("teratts_synth.py"))
+            }),
+            model_dir: env_path_or("GLADOS_TERATTS_MODEL_DIR", || {
+                local_voice_root
+                    .as_ref()
+                    .map(|root| root.join("models").join("teratts-glados2"))
+            }),
+            accent_dir: env_path_or("GLADOS_TERATTS_ACCENT_DIR", || {
+                local_voice_root
+                    .as_ref()
+                    .map(|root| root.join("models").join("ruaccent"))
+            }),
         }
     }
 
     fn model_file_present(&self) -> bool {
         self.model_dir.as_ref().is_some_and(|dir| {
-            dir.join("model.onnx").is_file() && dir.join("config.json").is_file()
+            dir.join("model.onnx").is_file()
+                && dir.join("config.json").is_file()
+                && dir.join("dictionary.txt").is_file()
+        })
+    }
+
+    fn accent_data_present(&self) -> bool {
+        self.accent_dir.as_ref().is_some_and(|dir| {
+            dir.is_dir() && dir.join("dictionary").join("accents.json.gz").is_file()
         })
     }
 }
@@ -382,6 +409,7 @@ impl TextToSpeech for TeraTtsCli {
             .is_some_and(|path| path_or_command_exists(path))
             && self.script.as_ref().is_some_and(|path| path.is_file())
             && self.model_file_present()
+            && self.accent_data_present()
     }
 
     fn availability_message(&self) -> String {
@@ -392,7 +420,10 @@ impl TextToSpeech for TeraTtsCli {
             return "Не знайдено скрипт TeraTTS (GLADOS_TERATTS_SCRIPT).".to_owned();
         }
         if !self.model_file_present() {
-            return "Не знайдено model.onnx / config.json у GLADOS_TERATTS_MODEL_DIR.".to_owned();
+            return "У GLADOS_TERATTS_MODEL_DIR мають бути model.onnx, config.json і dictionary.txt.".to_owned();
+        }
+        if !self.accent_data_present() {
+            return "Не знайдено локальний RUAccent кеш. Перевірте GLADOS_TERATTS_ACCENT_DIR (dictionary/accents.json.gz).".to_owned();
         }
         "TeraTTS (RU GLaDOS) готовий.".to_owned()
     }
@@ -573,6 +604,10 @@ impl TextToSpeech for HybridTts {
         self.teratts.is_available()
     }
 
+    fn teratts_availability_message(&self) -> String {
+        self.teratts.availability_message()
+    }
+
     fn piper_available(&self) -> bool {
         self.piper.is_available()
     }
@@ -589,10 +624,8 @@ impl TextToSpeech for HybridTts {
             TtsBackend::TeraTts => {
                 if self.teratts.is_available() {
                     "tera_tts (ru glados)".to_owned()
-                } else if self.piper.is_available() {
-                    "piper (fallback)".to_owned()
                 } else {
-                    "unavailable".to_owned()
+                    "tera_tts (unavailable)".to_owned()
                 }
             }
             TtsBackend::Kokoro => {
@@ -605,14 +638,21 @@ impl TextToSpeech for HybridTts {
                 }
             }
             TtsBackend::Auto => {
-                if self.kokoro.is_available() && self.piper.is_available() {
-                    "auto (kokoro + piper uk)".to_owned()
-                } else if self.kokoro.is_available() {
-                    "kokoro".to_owned()
-                } else if self.piper.is_available() {
-                    "piper (fallback)".to_owned()
+                if self.kokoro.is_available()
+                    && self.teratts.is_available()
+                    && self.piper.is_available()
+                {
+                    "auto (kokoro en + teratts ru + piper uk)".to_owned()
+                } else if self.teratts.is_available() && self.piper.is_available() {
+                    "auto (teratts ru + piper uk)".to_owned()
+                } else if self.kokoro.is_available() && self.piper.is_available() {
+                    "auto (kokoro en + piper uk)".to_owned()
                 } else if self.teratts.is_available() {
                     "tera_tts (ru glados)".to_owned()
+                } else if self.kokoro.is_available() {
+                    "kokoro (en)".to_owned()
+                } else if self.piper.is_available() {
+                    "piper".to_owned()
                 } else {
                     "unavailable".to_owned()
                 }
@@ -679,6 +719,19 @@ impl TextToSpeech for HybridTts {
                     AudioErrorCode::EngineNotConfigured,
                     self.teratts.availability_message(),
                 ));
+            }
+
+            // In Auto mode, route Russian/Cyrillic text to the selected Russian GLaDOS
+            // model before falling through to generic Piper. Ukrainian remains on Piper.
+            if settings.tts_backend == TtsBackend::Auto
+                && is_cyrillic
+                && !is_ukrainian
+                && self.teratts.is_available()
+            {
+                return self
+                    .teratts
+                    .synthesize_with_settings(text, settings, cancel)
+                    .await;
             }
 
             let try_kokoro = !is_cyrillic
@@ -932,6 +985,13 @@ fn env_path(name: &str) -> Option<PathBuf> {
     std::env::var_os(name)
         .map(PathBuf::from)
         .filter(|path| !path.as_os_str().is_empty())
+}
+
+fn env_path_or<F>(name: &str, fallback: F) -> Option<PathBuf>
+where
+    F: FnOnce() -> Option<PathBuf>,
+{
+    env_path(name).or_else(fallback)
 }
 
 fn env_string(name: &str, default: &str) -> String {

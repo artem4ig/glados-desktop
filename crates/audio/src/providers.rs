@@ -44,6 +44,9 @@ pub trait TextToSpeech: Send + Sync {
     fn teratts_available(&self) -> bool {
         false
     }
+    fn teratts_availability_message(&self) -> String {
+        self.availability_message()
+    }
     fn piper_available(&self) -> bool {
         self.is_available()
     }

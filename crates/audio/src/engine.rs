@@ -454,6 +454,7 @@ pub struct AudioStatus {
     pub active_tts_backend: String,
     pub stt_message: String,
     pub tts_message: String,
+    pub teratts_message: String,
     pub last_error: Option<AudioError>,
 }
 
@@ -500,6 +501,7 @@ impl AudioEngine {
             active_tts_backend: self.synthesizer.active_backend_label(settings),
             stt_message: self.recognizer.availability_message(),
             tts_message: self.synthesizer.availability_message(),
+            teratts_message: self.synthesizer.teratts_availability_message(),
             last_error: self.last_error.lock().await.clone(),
         }
     }

@@ -450,11 +450,12 @@
             disabled={!audioStatus?.ttsAvailable || isSending}
             onchange={(event) => void updateAudioPreferences({ ttsBackend: event.currentTarget.value as TtsBackend })}
           >
-            <option value="auto">Auto (Kokoro + Piper UK)</option>
+            <option value="auto">Auto (EN Kokoro · RU TeraTTS · UK Piper)</option>
             <option value="kokoro" disabled={!audioStatus?.kokoroAvailable}>Kokoro (EN)</option>
             <option value="tera_tts" disabled={!audioStatus?.terattsAvailable}>GLaDOS RU (TeraTTS)</option>
             <option value="piper" disabled={!audioStatus?.piperAvailable}>Piper (fallback)</option>
           </select>
+          <span class="active-backend-label">Активний: {audioStatus?.activeTtsBackend ?? 'перевірка…'}</span>
         </label>
         <label class="volume-control" for="voice-rate">
           <span>Темп</span>
@@ -489,6 +490,7 @@
         {#if !audioStatus.sttAvailable}<p class="audio-engine-hint">STT: {audioStatus.sttMessage}</p>{/if}
         {#if !audioStatus.ttsAvailable}<p class="audio-engine-hint">TTS: {audioStatus.ttsMessage}</p>{/if}
       {/if}
+      {#if audioStatus && !audioStatus.terattsAvailable}<p class="audio-engine-hint">GLaDOS RU (TeraTTS): {audioStatus.terattsMessage}</p>{/if}
       {#if audioStatus?.lastError}<p class="audio-error" role="alert">{audioStatus.lastError.message}</p>{/if}
       <p class="chat-disclaimer">{modelStatus?.activeModel ? `Активна модель: ${modelStatus.activeModel}` : 'Оберіть встановлену Ollama-модель для початку розмови.'}</p>
     </section>

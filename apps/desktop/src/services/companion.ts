@@ -66,6 +66,7 @@ export interface AudioStatus {
   activeTtsBackend: string
   sttMessage: string
   ttsMessage: string
+  terattsMessage: string
   lastError: { code: string; message: string } | null
 }
 
